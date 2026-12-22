@@ -1,0 +1,72 @@
+import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
+import {doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, runTransaction, serverTimestamp, Timestamp, setLogLevel} from 'firebase/firestore';
+import {readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+setLogLevel('silent');
+const env=await initializeTestEnvironment({projectId:'demo-circlo',firestore:{host:'127.0.0.1',port:8080,rules:readFileSync('firestore.rules','utf8')}});
+try {
+  await env.clearFirestore();
+  const user=(id,verified=true)=>env.authenticatedContext(id,{email:id+'@example.test',email_verified:verified}).firestore();
+  const a=user('a'), b=user('b'), c=user('c'), pending=user('pending'), stranger=env.unauthenticatedContext().firestore();
+  const profile={name:'Test',tower:'Tower B',bio:'Hi',interests:['Reading']};
+  const application={approved:false,email:'pending@example.test',requestedAt:serverTimestamp()};
+  await assertFails(setDoc(doc(user('pending',false),'applications/pending'),application));
+  await assertFails(setDoc(doc(pending,'applications/pending'),{...application,approved:true}));
+  await assertSucceeds(setDoc(doc(pending,'applications/pending'),application));
+  await assertFails(updateDoc(doc(pending,'applications/pending'),{approved:true}));
+  await env.withSecurityRulesDisabled(async ctx=>{
+    const db=ctx.firestore();
+    for(const uid of ['a','b','c'])await setDoc(doc(db,'applications',uid),{approved:true,email:uid+'@example.test'});
+  });
+  for(const db of [stranger,pending,user('a',false)]){
+    for(const group of ['users','events','communities'])await assertFails(getDocs(collection(db,group)));
+  }
+  await assertFails(getDoc(doc(a,'applications/b')));
+  await assertFails(setDoc(doc(pending,'users/pending'),profile));
+  for(const [db,uid] of [[a,'a'],[b,'b'],[c,'c']])await assertSucceeds(setDoc(doc(db,'users',uid),profile));
+  await assertFails(updateDoc(doc(b,'users/a'),{bio:'no'}));
+  await assertFails(updateDoc(doc(a,'users/a'),{admin:true}));
+  await assertSucceeds(updateDoc(doc(a,'users/a'),{name:'Resident A'}));
+  const filtered=await assertSucceeds(getDocs(query(collection(b,'users'),where('interests','array-contains','Reading'))));
+  assert.equal(filtered.size,3);
+  console.log('PASS  Approval, private profiles, owner edits and interest search');
+  const group={title:'Readers',description:'Our club',owner:'a',members:['a']};
+  const g=doc(a,'communities/books');
+  await assertSucceeds(setDoc(g,{...group,category:'Books'}));
+  await assertFails(updateDoc(doc(b,'communities/books'),{members:['a','c']}));
+  await assertSucceeds(updateDoc(doc(b,'communities/books'),{members:['a','b']}));
+  await assertFails(updateDoc(doc(b,'communities/books'),{members:['b']}));
+  await assertSucceeds(updateDoc(doc(b,'communities/books'),{members:['a']}));
+  await assertFails(updateDoc(g,{members:[]}));
+  console.log('PASS  Only the resident can add or remove their own membership');
+  const event={...group,capacity:2,start:Timestamp.fromMillis(Date.now()+3600000),location:'Garden',community:'books'};
+  const e=doc(a,'events/one');
+  await assertFails(setDoc(doc(b,'events/unlinked'),{...event,owner:'b',members:['b']}));
+  await assertFails(setDoc(e,{...event,members:['a','c']}));
+  await assertFails(setDoc(e,{...event,start:Timestamp.fromMillis(1)}));
+  await assertSucceeds(setDoc(e,event));
+  await assertFails(updateDoc(e,{capacity:20}));
+  const join=(db,id)=>runTransaction(db,async tx=>{
+    const ref=doc(db,'events/one');
+    const record=(await tx.get(ref)).data();
+    if(record.members.length>=record.capacity)throw Error('full');
+    tx.update(ref,{members:[...record.members,id]});
+  });
+  const result=await Promise.allSettled([join(b,'b'),join(c,'c')]);
+  assert.equal(result.filter(x=>x.status==='fulfilled').length,1);
+  const members=(await getDoc(e)).data().members;
+  assert.equal(members.length,2);
+  const [loser,id]=members.includes('b')?[c,'c']:[b,'b'];
+  await assertFails(updateDoc(doc(loser,'events/one'),{members:[...members,id]}));
+  await assertFails(updateDoc(doc(loser,'events/one'),{members:['a',id]}));
+  const winner=members.includes('b')?b:c;
+  await assertSucceeds(updateDoc(doc(winner,'events/one'),{members:['a']}));
+  await assertSucceeds(join(loser,id));
+  console.log('PASS  Two concurrent reservations for one spot, direct overbooking denied, released spot reusable');
+  const report={target:'one',type:'events',details:'Sample',reason:'Spam',reporter:'a',createdAt:serverTimestamp()};
+  await assertSucceeds(setDoc(doc(a,'reports/report1'),report));
+  await assertFails(setDoc(doc(b,'reports/report2'),report));
+  await assertFails(getDoc(doc(a,'reports/report1')));
+  await assertFails(getDocs(collection(c,'reports')));
+  console.log('PASS  Reports cannot be read by residents or submitted on someone else’s behalf');
+} finally {await env.cleanup();}

@@ -1,0 +1,92 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function mine(id) {
+      return request.auth != null && request.auth.uid == id;
+    }
+    function verified() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+    function approved() {
+      return verified()
+        && get(/databases/$(database)/documents/applications/$(request.auth.uid)).data.approved == true
+        && get(/databases/$(database)/documents/applications/$(request.auth.uid)).data.email == request.auth.token.email;
+    }
+    function resident() {
+      return approved() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+    function text(s, minimum, maximum) {
+      return s is string && s.size() >= minimum && s.size() <= maximum;
+    }
+    function label(s, maximum) {
+      return text(s, 1, maximum) && s.matches('.*[^\\s].*');
+    }
+    function newGroup(d) {
+      return resident() && d.owner == request.auth.uid && d.members == [request.auth.uid]
+        && label(d.title, 70) && text(d.description, 0, 600);
+    }
+    function selfOnly() {
+      let previous = resource.data.members;
+      let next = request.resource.data.members;
+      let user = request.auth.uid;
+      return resident()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+        && next is list
+        && ((!(user in previous) && next == previous.concat([user]))
+          || (user in previous && user != resource.data.owner && next == previous.removeAll([user])));
+    }
+
+    // Only trusted administrators using the console or Admin SDK can approve.
+    match /applications/{uid} {
+      allow get: if mine(uid) && verified();
+      allow create: if mine(uid) && verified()
+        && request.resource.data.keys().hasOnly(['email','approved','requestedAt'])
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.approved == false
+        && request.resource.data.requestedAt == request.time;
+    }
+    match /users/{uid} {
+      function validProfile(d) {
+        return d.keys().hasOnly(['name','tower','interests','bio'])
+          && label(d.name, 50) && d.tower.matches('Tower [A-Z]') && text(d.bio, 0, 300)
+          && d.interests is list && d.interests.size() > 0 && d.interests.size() <= 16
+          && d.interests.size() == d.interests.toSet().size()
+          && d.interests.hasOnly(['Badminton','Reading','Running','Yoga','Music','Painting',
+            'Gardening','Gaming','Coding','Cooking','Cycling','Dance','Football','Photography','Chess','Walking']);
+      }
+      allow read: if approved();
+      allow create, update: if mine(uid) && approved() && validProfile(request.resource.data);
+    }
+    match /communities/{id} {
+      allow read: if approved();
+      allow create: if newGroup(request.resource.data)
+        && request.resource.data.keys().hasOnly(['title','description','category','owner','members'])
+        && request.resource.data.category in ['Sports','Books','Fitness','Music','Art','Gardening','Gaming','Technology','Food','Social'];
+      allow update: if selfOnly();
+    }
+    match /events/{id} {
+      function validEvent(d) {
+        return d.keys().hasOnly(['title','description','location','owner','members','capacity','start','community'])
+          && d.capacity is int && d.capacity >= 2 && d.capacity <= 500
+          && d.start is timestamp && d.start > request.time && label(d.location, 90)
+          && (d.community == '' || (d.community.matches('[a-zA-Z0-9_-]{1,128}')
+            && request.auth.uid in get(/databases/$(database)/documents/communities/$(d.community)).data.members));
+      }
+      allow read: if approved();
+      allow create: if newGroup(request.resource.data) && validEvent(request.resource.data);
+      allow update: if selfOnly() && resource.data.start > request.time
+        && request.resource.data.members.size() <= resource.data.capacity;
+    }
+    match /reports/{id} {
+      function validReport(d) {
+        return d.keys().hasOnly(['reporter','type','target','reason','details','createdAt'])
+          && d.reporter == request.auth.uid && d.createdAt == request.time
+          && d.type in ['users','communities','events'] && d.target.matches('[a-zA-Z0-9_-]{1,128}')
+          && d.reason in ['Safety concern','Spam','Harassment','Other']
+          && text(d.details,0,600)
+          && exists(/databases/$(database)/documents/$(d.type)/$(d.target));
+      }
+      allow create: if resident() && validReport(request.resource.data);
+    }
+  }
+}

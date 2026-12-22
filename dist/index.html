@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fffaf0">
+  <meta name="description" content="Meet neighbours who share your interests, join communities and make plans in your township with Circlo.">
+  <title>Find your people, right next door · Circlo</title>
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="preload" href="assets/jakarta.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" as="image" href="assets/park.webp">
+  <link rel="stylesheet" href="css/style.css">
+  <script defer src="js/firebase-config.js"></script>
+  <script defer src="js/data.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/app.js"></script>
+</head>
+<body data-page="index">
+  <a class="skip" href="#main">Skip to content</a>
+  <header id="header"></header>
+  <main id="main">
+    <section class="hero">
+      <div class="wrap">
+        <div class="pitch">
+          <h1>Your people,<br>right <span class="ink">next door.<svg aria-hidden="true" viewBox="0 0 352 24" preserveAspectRatio="none"><path d="M5 19Q152 -7 347 11C350 12 350 14 345 14Q160 7 14 24Z"/></svg></span></h1>
+          <p>Find neighbours who share your interests, join communities and meet up in your township.</p>
+          <div class="actions" id="hero-actions">
+            <a class="btn orange" href="pages/signup.html">Join Circlo</a>
+            <a class="btn outline" href="pages/communities.html" id="explore">Explore as guest</a>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="features wrap" aria-label="Discover Circlo">
+      <a class="feature butter" href="pages/communities.html">
+        <img src="assets/clubs.svg" alt="">
+        <h2>Communities</h2><p>Find a group that loves what you love.</p><span>Explore groups</span>
+      </a>
+      <a class="feature leaf" href="pages/events.html">
+        <img src="assets/plans.svg" alt="">
+        <h2>Events</h2><p>From morning walks to game nights.</p><span>See events</span>
+      </a>
+      <a class="feature lilac" href="pages/people.html">
+        <img src="assets/neighbours.svg" alt="">
+        <h2>People</h2><p>Meet neighbours who share your interests.</p><span>Meet people</span>
+      </a>
+    </section>
+    <aside class="trust wrap"><span id="shield"></span> A private space for verified residents of your township.</aside>
+  </main>
+  <div id="notice" role="status"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <noscript>Turn on JavaScript to use Circlo.</noscript>
+</body>
+</html>
