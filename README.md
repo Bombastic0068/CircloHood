@@ -1,5 +1,7 @@
 # Circlo
 
+[Open Circlo](https://circlo-neighbours.web.app/) and select **Explore as guest** for sample data. Use **Join Circlo** for a resident account.
+
 Circlo helps people in one township find neighbours who enjoy the same things, start communities and meet in shared spaces. The screens use HTML, CSS and vanilla JavaScript. Firebase Authentication handles resident sign-in. Cloud Firestore stores profiles, communities, events, applications and reports.
 
 ## Try the demo
@@ -34,7 +36,7 @@ The tests clear **only the local demo database**. They cover registration, denie
 
 ## Deploy to your own Firebase project
 
-Use a dedicated Firebase project with a registered web app and the default Firestore database in Native mode. Confirm the project ID before deploying. The deployment publishes the website, email/password sign-in settings and Firestore rules.
+Use a dedicated Firebase project with a registered web app and the default Firestore database in Native mode. Circlo uses the Standard edition in Mumbai (`asia-south1`). Check the location in `firebase.json` and confirm the project ID before deploying. The deployment publishes the website, email/password sign-in settings and Firestore rules.
 
 ```sh
 npx firebase-tools login
