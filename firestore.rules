@@ -1,92 +1,182 @@
 rules_version = '2';
+// Private adminAccess/primary contains a verified owner email. Console writes only.
+// applications/{uid}: verified email, approved, requestedAt, optional decision metadata.
+// users/{uid}: chosen display name, tower, interests, bio and moderation visibility.
+// communities/{id}: title, description, category, immutable owner and member IDs.
+// events/{id}: same without category, plus start, capacity, location, community.
+// reports/{id}: reporter, type, target, reason, details, createdAt and optional review.
+// settings/township: name, announcement, community and event creation switches.
+// settings/towers: ordered tower names and last changed name, one change per write.
 service cloud.firestore {
   match /databases/{database}/documents {
-    function mine(id) {
-      return request.auth != null && request.auth.uid == id;
-    }
+    function signedIn() { return request.auth != null; }
+    function mine(uid) { return signedIn() && request.auth.uid == uid; }
     function verified() {
-      return request.auth != null && request.auth.token.email_verified == true;
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+    function admin() {
+      return verified() && request.auth.token.firebase.sign_in_provider == 'password'
+        && request.auth.token.auth_time * 1000 > request.time.toMillis() - 28800000
+        && exists(/databases/$(database)/documents/adminAccess/primary)
+        && get(/databases/$(database)/documents/adminAccess/primary).data.email == request.auth.token.email.lower();
     }
     function approved() {
-      return verified()
+      return verified() && exists(/databases/$(database)/documents/applications/$(request.auth.uid))
         && get(/databases/$(database)/documents/applications/$(request.auth.uid)).data.approved == true
         && get(/databases/$(database)/documents/applications/$(request.auth.uid)).data.email == request.auth.token.email;
     }
     function resident() {
       return approved() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
     }
+    function canRead() { return (approved() && resource.data.visible == true) || admin(); }
+    function changedOnly(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
+    }
     function text(s, minimum, maximum) {
       return s is string && s.size() >= minimum && s.size() <= maximum;
     }
-    function label(s, maximum) {
-      return text(s, 1, maximum) && s.matches('.*[^\\s].*');
+    function label(s, maximum) { return text(s,1,maximum) && s.matches('.*[^\\s].*'); }
+    function creationEnabled(key) {
+      return !exists(/databases/$(database)/documents/settings/township)
+        || get(/databases/$(database)/documents/settings/township).data[key] == true;
     }
-    function newGroup(d) {
-      return resident() && d.owner == request.auth.uid && d.members == [request.auth.uid]
-        && label(d.title, 70) && text(d.description, 0, 600);
+    function towerList() {
+      return exists(/databases/$(database)/documents/settings/towers)
+        ? get(/databases/$(database)/documents/settings/towers).data.names
+        : ['Tower A','Tower B','Tower C','Tower D','Tower E','Tower F','Tower G','Tower H','Tower I','Tower J','Tower K','Tower L','Tower M','Tower N','Tower O','Tower P','Tower Q','Tower R','Tower S','Tower T','Tower U','Tower V','Tower W','Tower X','Tower Y','Tower Z'];
     }
-    function selfOnly() {
-      let previous = resource.data.members;
-      let next = request.resource.data.members;
-      let user = request.auth.uid;
-      return resident()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
-        && next is list
-        && ((!(user in previous) && next == previous.concat([user]))
-          || (user in previous && user != resource.data.owner && next == previous.removeAll([user])));
+    function validTowerChange(d) {
+      let before = towerList();
+      return d.keys().hasOnly(['names','change']) && label(d.change,36) && d.change == d.change.trim()
+        && d.names is list && d.names.size() > 0 && d.names.size() <= 150
+        && ((!(d.change in before) && d.names == before.concat([d.change]))
+          || (d.change in before && d.names == before.removeAll([d.change])));
     }
-
-    // Only trusted administrators using the console or Admin SDK can approve.
+    function validTownship(d) {
+      return d.keys().hasOnly(['name','announcement','groupsEnabled','eventsEnabled'])
+        && label(d.name,60) && text(d.announcement,0,240)
+        && d.groupsEnabled is bool && d.eventsEnabled is bool;
+    }
+    match /adminAccess/primary {
+      allow get: if admin();
+    }
+    match /settings/{name} {
+      allow get: if (name in ['township','towers']) && (approved() || admin());
+      allow create, update: if admin() &&
+        ((name == 'township' && validTownship(request.resource.data)) ||
+         (name == 'towers' && validTowerChange(request.resource.data)));
+    }
+    function reviewed(d) {
+      return d.reviewedBy == request.auth.uid && d.reviewedAt == request.time;
+    }
     match /applications/{uid} {
-      allow get: if mine(uid) && verified();
-      allow create: if mine(uid) && verified()
+      function validApplication(d) {
+        return d.keys().hasOnly(['email','approved','requestedAt','status','reviewedBy','reviewedAt'])
+          && d.email is string && d.requestedAt is timestamp && d.approved is bool;
+      }
+      function decision(d) {
+        let old = resource.data.get('status', resource.data.approved ? 'approved' : 'pending');
+        return changedOnly(['approved','status','reviewedBy','reviewedAt']) && reviewed(d)
+          && d.approved == (d.status == 'approved')
+          && ((old == 'pending' && d.status in ['approved','rejected'])
+           || (old == 'approved' && d.status == 'suspended' && !mine(uid))
+           || (old in ['rejected','suspended'] && d.status == 'approved'))
+          && (!exists(/databases/$(database)/documents/users/$(uid))
+           || getAfter(/databases/$(database)/documents/users/$(uid)).data.visible == d.approved);
+      }
+      allow get: if (mine(uid) && verified()) || admin();
+      allow list: if admin();
+      allow create: if mine(uid) && verified() && validApplication(request.resource.data)
         && request.resource.data.keys().hasOnly(['email','approved','requestedAt'])
         && request.resource.data.email == request.auth.token.email
-        && request.resource.data.approved == false
-        && request.resource.data.requestedAt == request.time;
+        && request.resource.data.approved == false && request.resource.data.requestedAt == request.time;
+      allow update: if admin() && validApplication(request.resource.data) && decision(request.resource.data);
     }
     match /users/{uid} {
-      function validProfile(d) {
-        return d.keys().hasOnly(['name','tower','interests','bio'])
-          && label(d.name, 50) && d.tower.matches('Tower [A-Z]') && text(d.bio, 0, 300)
+      function profile(d) {
+        return d.keys().hasOnly(['name','tower','interests','bio','visible'])
+          && label(d.name,50) && label(d.tower,36) && d.visible is bool && text(d.bio,0,300)
           && d.interests is list && d.interests.size() > 0 && d.interests.size() <= 16
           && d.interests.size() == d.interests.toSet().size()
           && d.interests.hasOnly(['Badminton','Reading','Running','Yoga','Music','Painting',
             'Gardening','Gaming','Coding','Cooking','Cycling','Dance','Football','Photography','Chess','Walking']);
       }
-      allow read: if approved();
-      allow create, update: if mine(uid) && approved() && validProfile(request.resource.data);
+      allow get: if (mine(uid) && approved()) || canRead();
+      allow list: if canRead();
+      allow create: if mine(uid) && approved() && profile(request.resource.data)
+        && request.resource.data.visible && request.resource.data.tower in towerList();
+      allow update: if profile(request.resource.data) &&
+        ((mine(uid) && approved() && changedOnly(['name','tower','interests','bio'])
+           && (request.resource.data.tower == resource.data.tower || request.resource.data.tower in towerList()))
+          || (admin() && changedOnly(['visible'])
+           && request.resource.data.visible == getAfter(/databases/$(database)/documents/applications/$(uid)).data.approved));
+    }
+
+    function listing(d) {
+      return label(d.title,70) && text(d.description,0,600) && d.visible is bool
+        && d.owner is string && d.members is list && d.members.size() > 0;
+    }
+    function newListing(d) {
+      return resident() && d.owner == request.auth.uid && d.members == [request.auth.uid] && d.visible;
+    }
+    function selfOnly() {
+      let previous = resource.data.members;
+      let next = request.resource.data.members;
+      let user = request.auth.uid;
+      return resident() && resource.data.visible && changedOnly(['members'])
+        && ((!(user in previous) && next == previous.concat([user]))
+          || (user in previous && user != resource.data.owner && next == previous.removeAll([user])));
     }
     match /communities/{id} {
-      allow read: if approved();
-      allow create: if newGroup(request.resource.data)
-        && request.resource.data.keys().hasOnly(['title','description','category','owner','members'])
-        && request.resource.data.category in ['Sports','Books','Fitness','Music','Art','Gardening','Gaming','Technology','Food','Social'];
-      allow update: if selfOnly();
+      function group(d) {
+        return listing(d) && d.keys().hasOnly(['title','description','category','owner','members','visible'])
+          && d.category in ['Sports','Books','Fitness','Music','Art','Gardening','Gaming','Technology','Food','Social'];
+      }
+      allow read: if canRead();
+      allow create: if newListing(request.resource.data) && group(request.resource.data) && creationEnabled('groupsEnabled');
+      allow update: if group(request.resource.data) && (selfOnly() ||
+        (admin() && changedOnly(['visible','title','description','category'])));
     }
     match /events/{id} {
-      function validEvent(d) {
-        return d.keys().hasOnly(['title','description','location','owner','members','capacity','start','community'])
-          && d.capacity is int && d.capacity >= 2 && d.capacity <= 500
-          && d.start is timestamp && d.start > request.time && label(d.location, 90)
-          && (d.community == '' || (d.community.matches('[a-zA-Z0-9_-]{1,128}')
-            && request.auth.uid in get(/databases/$(database)/documents/communities/$(d.community)).data.members));
+      function event(d) {
+        return listing(d) && d.keys().hasOnly(['title','description','location','owner','members','capacity','start','community','visible'])
+          && d.capacity is int && d.capacity >= 2 && d.capacity <= 500 && d.members.size() <= d.capacity
+          && d.start is timestamp && label(d.location,90) && d.community is string;
       }
-      allow read: if approved();
-      allow create: if newGroup(request.resource.data) && validEvent(request.resource.data);
-      allow update: if selfOnly() && resource.data.start > request.time
-        && request.resource.data.members.size() <= resource.data.capacity;
+      function hostInGroup(id) {
+        return id == '' || (id.matches('[a-zA-Z0-9_-]{1,128}')
+          && get(/databases/$(database)/documents/communities/$(id)).data.visible == true
+          && request.auth.uid in get(/databases/$(database)/documents/communities/$(id)).data.members);
+      }
+      allow read: if canRead();
+      allow create: if newListing(request.resource.data) && event(request.resource.data)
+        && creationEnabled('eventsEnabled') && request.resource.data.start > request.time
+        && hostInGroup(request.resource.data.community);
+      allow update: if event(request.resource.data) &&
+        ((resource.data.start > request.time && selfOnly()) ||
+          (admin() && changedOnly(['visible','title','description','start','location','capacity'])
+           && (request.resource.data.start == resource.data.start || request.resource.data.start > request.time)));
     }
     match /reports/{id} {
-      function validReport(d) {
+      function report(d) {
+        return d.keys().hasOnly(['reporter','type','target','reason','details','createdAt','status','reviewedBy','reviewedAt','note'])
+          && d.reporter is string && d.createdAt is timestamp && d.type in ['users','communities','events']
+          && d.target.matches('[a-zA-Z0-9_-]{1,128}') && d.reason in ['Safety concern','Spam','Harassment','Other']
+          && text(d.details,0,600);
+      }
+      function submit(d) {
         return d.keys().hasOnly(['reporter','type','target','reason','details','createdAt'])
           && d.reporter == request.auth.uid && d.createdAt == request.time
-          && d.type in ['users','communities','events'] && d.target.matches('[a-zA-Z0-9_-]{1,128}')
-          && d.reason in ['Safety concern','Spam','Harassment','Other']
-          && text(d.details,0,600)
           && exists(/databases/$(database)/documents/$(d.type)/$(d.target));
       }
-      allow create: if resident() && validReport(request.resource.data);
+      function review(d) {
+        return changedOnly(['status','reviewedBy','reviewedAt','note']) && reviewed(d) && text(d.note,0,500)
+          && ((resource.data.get('status','open') == 'open' && d.status in ['resolved','dismissed'])
+           || (resource.data.get('status','open') in ['resolved','dismissed'] && d.status == 'open'));
+      }
+      allow read: if admin();
+      allow create: if resident() && report(request.resource.data) && submit(request.resource.data);
+      allow update: if admin() && report(request.resource.data) && review(request.resource.data);
     }
   }
 }

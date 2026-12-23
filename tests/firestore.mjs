@@ -1,5 +1,5 @@
 import {initializeTestEnvironment,assertFails,assertSucceeds} from '@firebase/rules-unit-testing';
-import {doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, runTransaction, serverTimestamp, Timestamp, setLogLevel} from 'firebase/firestore';
+import {doc, getDoc, getDocs, collection, query, where, setDoc, updateDoc, runTransaction, serverTimestamp, Timestamp, setLogLevel,writeBatch,deleteDoc} from 'firebase/firestore';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 setLogLevel('silent');
@@ -8,7 +8,7 @@ try {
   await env.clearFirestore();
   const user=(id,verified=true)=>env.authenticatedContext(id,{email:id+'@example.test',email_verified:verified}).firestore();
   const a=user('a'), b=user('b'), c=user('c'), pending=user('pending'), stranger=env.unauthenticatedContext().firestore();
-  const profile={name:'Test',tower:'Tower B',bio:'Hi',interests:['Reading']};
+  const profile={visible:true,name:'Test',tower:'Tower B',bio:'Hi',interests:['Reading']};
   const application={approved:false,email:'pending@example.test',requestedAt:serverTimestamp()};
   await assertFails(setDoc(doc(user('pending',false),'applications/pending'),application));
   await assertFails(setDoc(doc(pending,'applications/pending'),{...application,approved:true}));
@@ -16,7 +16,7 @@ try {
   await assertFails(updateDoc(doc(pending,'applications/pending'),{approved:true}));
   await env.withSecurityRulesDisabled(async ctx=>{
     const db=ctx.firestore();
-    for(const uid of ['a','b','c'])await setDoc(doc(db,'applications',uid),{approved:true,email:uid+'@example.test'});
+    for(const uid of ['a','b','c'])await setDoc(doc(db,'applications',uid),{approved:true,email:uid+'@example.test',requestedAt:serverTimestamp()});
   });
   for(const db of [stranger,pending,user('a',false)]){
     for(const group of ['users','events','communities'])await assertFails(getDocs(collection(db,group)));
@@ -27,10 +27,10 @@ try {
   await assertFails(updateDoc(doc(b,'users/a'),{bio:'no'}));
   await assertFails(updateDoc(doc(a,'users/a'),{admin:true}));
   await assertSucceeds(updateDoc(doc(a,'users/a'),{name:'Resident A'}));
-  const filtered=await assertSucceeds(getDocs(query(collection(b,'users'),where('interests','array-contains','Reading'))));
+  const filtered=await assertSucceeds(getDocs(query(collection(b,'users'),where('visible','==',true),where('interests','array-contains','Reading'))));
   assert.equal(filtered.size,3);
   console.log('PASS  Approval, private profiles, owner edits and interest search');
-  const group={title:'Readers',description:'Our club',owner:'a',members:['a']};
+  const group={visible:true,title:'Readers',description:'Our club',owner:'a',members:['a']};
   const g=doc(a,'communities/books');
   await assertSucceeds(setDoc(g,{...group,category:'Books'}));
   await assertFails(updateDoc(doc(b,'communities/books'),{members:['a','c']}));
@@ -69,4 +69,83 @@ try {
   await assertFails(getDoc(doc(a,'reports/report1')));
   await assertFails(getDocs(collection(c,'reports')));
   console.log('PASS  Reports cannot be read by residents or submitted on someone else’s behalf');
+
+  const claims={email:'owner@example.test',email_verified:true,
+    auth_time:Math.floor(Date.now()/1000),firebase:{sign_in_provider:'password'}};
+  const operator=env.authenticatedContext('owner',claims).firestore();
+  const ownerDoc=doc(operator,'adminAccess/primary');
+  const t=doc(operator,'settings/towers'), org=doc(operator,'settings/township');
+  const settings={name:'Hill Gardens',groupsEnabled:false,eventsEnabled:false,announcement:'Happy Monday'};
+  await assertFails(setDoc(ownerDoc,{email:claims.email}));
+  await env.withSecurityRulesDisabled(async ctx=>setDoc(doc(ctx.firestore(),'adminAccess/primary'),{email:claims.email}));
+  await assertSucceeds(getDoc(ownerDoc));
+  await assertFails(getDocs(collection(operator,'adminAccess')));
+  await assertFails(updateDoc(ownerDoc,{email:'other@example.test'}));
+  const unverified=env.authenticatedContext('unverified',{...claims,email_verified:false}).firestore();
+  const expired=env.authenticatedContext('old',{...claims,auth_time:claims.auth_time-30000}).firestore();
+  const wrong=env.authenticatedContext('ordinary',{...claims,email:'ordinary@example.test'}).firestore();
+  for(const db of [stranger,unverified,wrong,expired,a,pending]){
+    await assertFails(getDoc(doc(db,'adminAccess/primary')));
+    await assertFails(getDocs(collection(db,'applications')));
+    await assertFails(getDocs(collection(db,'reports')));
+    await assertFails(setDoc(doc(db,'settings/township'),settings));
+    await assertFails(updateDoc(doc(db,'applications/pending'),{approved:true,status:'approved'}));
+  }
+  console.log('PASS  Owner-only access, expired and unverified credentials denied, no self-grants');
+  const reviewFields={reviewedBy:'owner',reviewedAt:serverTimestamp()};
+  const decide=status=>({...reviewFields,status,approved:status==='approved'});
+  const request=doc(operator,'applications/pending');
+  await assertSucceeds(updateDoc(request,decide('rejected')));
+  await assertFails(getDocs(query(collection(pending,'users'),where('visible','==',true))));
+  await assertFails(updateDoc(request,{...decide('approved'),email:'other@example.test'}));
+  await assertSucceeds(updateDoc(request,decide('approved')));
+  await assertSucceeds(getDocs(query(collection(pending,'users'),where('visible','==',true))));
+  await assertSucceeds(setDoc(doc(pending,'users/pending'),profile));
+  await assertFails(updateDoc(request,decide('suspended')));
+  const changeAccess=async status=>{
+    const batch=writeBatch(operator);
+    batch.update(request,decide(status));
+    batch.update(doc(operator,'users/pending'),{visible:status==='approved'});
+    await batch.commit();
+  };
+  await assertSucceeds(changeAccess('suspended'));
+  await assertFails(getDoc(doc(pending,'events/one')));
+  await assertFails(getDoc(doc(a,'users/pending')));
+  await assertFails(updateDoc(doc(pending,'users/pending'),{visible:true}));
+  await assertSucceeds(changeAccess('approved'));
+  await assertSucceeds(getDoc(doc(pending,'events/one')));
+  console.log('PASS  Decisions and suspension with atomic profile hiding and restoration');
+  for(const [path,edit] of [['communities/books',{category:'Social'}],['events/one',{capacity:5}]]){
+    const listing=doc(operator,path);
+    await assertFails(updateDoc(listing,{owner:'owner'}));
+    await assertFails(updateDoc(listing,{members:[]}));
+    await assertFails(updateDoc(doc(a,path),{visible:false}));
+    await assertSucceeds(updateDoc(listing,edit));
+    await assertSucceeds(updateDoc(listing,{visible:false}));
+    await assertFails(getDoc(doc(a,path)));
+    await assertFails(deleteDoc(listing));
+    await assertSucceeds(updateDoc(listing,{visible:true}));
+    await assertSucceeds(getDoc(doc(a,path)));
+  }
+  const ticket=doc(operator,'reports/report1');
+  const resolve={...reviewFields,status:'resolved',note:'Checked'};
+  await assertFails(updateDoc(ticket,{...resolve,reporter:'unknown'}));
+  await assertSucceeds(updateDoc(ticket,resolve));
+  await assertSucceeds(updateDoc(ticket,{...resolve,status:'open'}));
+  await assertFails(updateDoc(doc(a,'reports/report1'),resolve));
+  console.log('PASS  Archive controls, protected memberships and report resolution');
+  const names=Array.from({length:26},(_,i)=>'Tower '+String.fromCharCode(65+i));
+  await assertFails(setDoc(t,{names:['Invalid'],change:'Invalid'}));
+  await assertSucceeds(setDoc(t,{names:[...names,'Tower 35'],change:'Tower 35'}));
+  await assertSucceeds(updateDoc(doc(a,'users/a'),{tower:'Tower 35'}));
+  await assertSucceeds(updateDoc(t,{names,change:'Tower 35'}));
+  await assertFails(updateDoc(doc(b,'users/b'),{tower:'Tower 35'}));
+  await assertSucceeds(updateDoc(doc(a,'users/a'),{bio:'Kept old tower'}));
+  await assertSucceeds(setDoc(org,settings));
+  await assertFails(setDoc(doc(a,'communities/new'),{...group,category:'Books'}));
+  await assertFails(setDoc(doc(a,'events/new'),event));
+  await assertSucceeds(updateDoc(org,{eventsEnabled:true,groupsEnabled:true}));
+  await assertSucceeds(setDoc(doc(a,'events/new'),event));
+  await assertSucceeds(setDoc(doc(a,'communities/new'),{...group,category:'Books'}));
+  console.log('PASS  Tower changes, existing profiles preserved and creation pauses enforced');
 } finally {await env.cleanup();}

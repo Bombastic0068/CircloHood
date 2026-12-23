@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#fef9ec">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Admin · Circlo</title>
+  <link rel="icon" href="/assets/mark.svg">
+  <link rel="preload" href="/assets/jakarta.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css">
+  <script defer src="/js/firebase-config.js"></script>
+  <script defer src="/js/data.js"></script>
+  <script defer src="/js/ui.js"></script>
+  <script defer src="/js/admin.js"></script>
+</head>
+<body data-page="admin">
+  <a class="skip" href="#main">Skip to content</a>
+  <header id="header"><div class="admin-top wrap">
+    <a class="brand" href="/"><img src="/assets/mark.svg" alt="">Circlo</a><span class="designation">Admin</span>
+    <div class="right"><a href="/" id="site">View Circlo</a><button class="btn small" id="exit" hidden>Sign out</button></div>
+  </div></header>
+  <main id="main"><div class="loader" role="status" aria-label="Connecting"></div></main>
+  <div id="notice" role="status"></div>
+  <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+  <noscript>Turn on JavaScript to use the Circlo dashboard.</noscript>
+</body>
+</html>

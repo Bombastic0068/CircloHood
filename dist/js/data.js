@@ -3,6 +3,7 @@ class UserError extends Error {}
 const categories = {Sports:'ball',Fitness:'heart',Books:'book',Music:'music',Art:'palette',Gardening:'leaf',Gaming:'game',Technology:'laptop',Food:'coffee',Social:'communities'};
 const interests = ['Badminton','Reading','Running','Yoga','Music','Painting','Gardening','Gaming','Coding','Cooking','Cycling','Dance','Football','Photography','Chess','Walking'];
 const towers = Array.from({length:26},(_,i)=>'Tower '+String.fromCharCode(65+i));
+const defaultTownship = {name:'Circlo',announcement:'',groupsEnabled:true,eventsEnabled:true};
 const listNames = {communities:'community',events:'event',users:'person'};
 const idValid = s => typeof s==='string' && /^[\w-]{1,128}$/.test(s);
 
@@ -26,9 +27,17 @@ async function firebaseData() {
     if(data.start) data.start=data.start.toMillis();
     return {...data,id:snap.id};
   };
-  const read=async(type,id)=>unpack(await s.getDoc(ref(type,id)));
+  const read=async(type,id)=>{
+    try {
+      const value=unpack(await s.getDoc(ref(type,id)));
+      return value?.visible===false ? null : value;
+    } catch(e) {
+      if(e.code==='permission-denied' && ['users','events','communities'].includes(type) && id!==uid())return null;
+      throw e;
+    }
+  };
   function listing(type,interest) {
-    const c=s.collection(db,type);
+    const c=s.query(s.collection(db,type),s.where('visible','==',true));
     return interest ? s.query(c,s.where('interests','array-contains',interest)) : c;
   }
   return {
@@ -51,16 +60,21 @@ async function firebaseData() {
         await s.setDoc(ref('applications',uid()),{approved:false,email:user.email,requestedAt:s.serverTimestamp()});
         return 'pending';
       }
-      return status.approved===true && status.email===user.email?'ok':'pending';
+      if(status.approved===true && status.email===user.email)return 'ok';
+      return ['suspended','rejected'].includes(status.status)?status.status:'pending';
     },
-    saveProfile:data=>s.setDoc(ref('users',uid()),data),
+    saveProfile:data=>s.setDoc(ref('users',uid()),{...data,visible:true}),
     async list(type,interest) {return (await s.getDocs(listing(type,interest))).docs.map(unpack);},
     watch(type,id,render,fail) {
       const target=id?ref(type,id):listing(type);
-      return s.onSnapshot(target,snap=>render(id?unpack(snap):snap.docs.map(unpack)),fail);
+      return s.onSnapshot(target,snap=>{
+        if(!id)return render(snap.docs.map(unpack));
+        const record=unpack(snap);
+        render(record?.visible===false?null:record);
+      },fail);
     },
     async create(type,data) {
-      const body={...data,owner:uid(),members:[uid()]};
+      const body={...data,owner:uid(),members:[uid()],visible:true};
       if(type==='events') body.start=s.Timestamp.fromMillis(data.start);
       return (await s.addDoc(s.collection(db,type),body)).id;
     },

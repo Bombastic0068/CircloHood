@@ -11,13 +11,14 @@ const entry = document.body.dataset.page;
 if (['index','signup','login','approval'].includes(entry)) sessionStorage.removeItem('circlo.guest');
 else if (new URLSearchParams(location.search).get('preview') === '1') sessionStorage.setItem('circlo.guest','1');
 const previewMode = localPreview || sessionStorage.getItem('circlo.guest') === '1';
-async function connectFirebase() {
+async function connectFirebase(admin=false) {
   const root = 'https://www.gstatic.com/firebasejs/12.19.0/';
   const [sdk,auth,store] = await Promise.all(['app','auth','firestore'].map(n=>import(root+'firebase-'+n+'.js')));
   const config = useEmulators ? {projectId:'demo-circlo',apiKey:'demo-api-key',authDomain:'localhost'}
     : firebaseConfig || await (await fetch('/__/firebase/init.json')).json();
-  const app=sdk.initializeApp(config);
-  const session=auth.getAuth(app), db=store.getFirestore(app);
+  const app=admin?sdk.initializeApp(config,'circlo-admin'):sdk.initializeApp(config);
+  const session=admin?auth.initializeAuth(app,{persistence:auth.inMemoryPersistence}):auth.getAuth(app);
+  const db=store.getFirestore(app);
   if(useEmulators){
     auth.connectAuthEmulator(session,'http://127.0.0.1:9099',{disableWarnings:true});
     store.connectFirestoreEmulator(db,'127.0.0.1',8080);

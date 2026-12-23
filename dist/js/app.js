@@ -1,5 +1,6 @@
 'use strict';
 let db, me;
+let township=defaultTownship, towerChoices=towers;
 const query = new URLSearchParams(location.search);
 const currentId = query.get('id');
 const move = (name,id) => location.assign(route(name,id));
@@ -32,7 +33,8 @@ function authPage() {
   <label for="password">Password</label><div class="password"><input id="password" name="password" type="password" minlength="8" required maxlength="128" autocomplete="${signup?'new-password':'current-password'}" placeholder="${signup?'At least 8 characters':'Your password'}"><button id="reveal" aria-label="Show password" type="button">${icon('eye')}</button></div>
   ${!signup&&!previewMode?'<button class="text-link" type="button" id="reset">Forgot password?</button>':''}
   ${submit(signup?'Create account':'Log in')}</form>
-  <div class="switch">${signup?'Already a member?':'New to Circlo?'} ${signup?link('login','Log in'):link('signup','Join Circlo')}</div>`);
+  <div class="switch">${signup?'Already a member?':'New to Circlo?'} ${signup?link('login','Log in'):link('signup','Join Circlo')}</div>
+  ${!previewMode&&!signup?'<div class="switch"><a class="text-link" href="/admin/">Administrator sign-in</a></div>':''}`);
   $('#reveal').onclick=()=>{
     const hide=$('#password').type==='text';
     $('#password').type=hide?'password':'text';
@@ -52,14 +54,18 @@ function authPage() {
 }
 function approval(status) {
   const verify=status==='verify';
-  layout(verify?'Verify your email':'Approval pending',verify?
-    'Open the link sent to '+db.email()+', then check your status here.':
-    'Your township administrator needs to confirm your residency before you can see profiles, groups and events.',
+  const messages={
+    verify:['Verify your email','Open the link sent to '+db.email()+', then check your status here.'],
+    pending:['Approval pending','Your township administrator needs to confirm your residency before you can see profiles, groups and events.'],
+    rejected:['Application declined','Contact your township administrator if you think this was a mistake.'],
+    suspended:['Access suspended','Your access to resident data is paused. Contact your township administrator for help.']
+  };
+  layout(...messages[status],
     `<form>${submit('Check status')}</form><div class="switch">${verify?'<button class="text-link" id="resend">Resend email</button>':''}${logOut}</div>`);
   submitForm($('form'),async()=>{
     const state=await db.access(true);
     if(state==='ok')return replace('home');
-    if(state===status) throw new UserError(verify?'Your email still needs verification.':'Your request is still being reviewed.');
+    if(state===status) throw new UserError(verify?'Your email still needs verification.':'Your access status has not changed.');
     approval(state);
   });
   if(verify)$('#resend').onclick=async()=>{try{await db.resend();toast('Verification email sent.');}catch(e){errorText($('form'),niceError(e));}};
@@ -68,7 +74,7 @@ function approval(status) {
 function profilePage() {
   layout(me?'My profile':'Introduce yourself','Approved neighbours can see your profile. Leave out your flat number and contact details.',`
     <form><label>Display name<input name="name" value="${esc(me?.name)}" autocomplete="nickname" maxlength="50" required placeholder="Your name"></label>
-      <label>Tower<select name="tower" required><option value="">Choose your tower</option>${options(towers,me?.tower)}</select></label>
+      <label>Tower<select name="tower" required><option value="">Choose your tower</option>${options(me&&!towerChoices.includes(me.tower)?[me.tower,...towerChoices]:towerChoices,me?.tower)}</select></label>
       <fieldset><legend>Interests</legend><div class="chips">${interests.map(x=>`<label class="choice"><input type="checkbox" name="interest" value="${x}" ${me?.interests.includes(x)?'checked':''}><span>${x}</span></label>`).join('')}</div></fieldset>
       <label>Bio <span class="optional">(optional)</span><textarea name="bio" maxlength="300" rows="3" placeholder="What would you like to do together?">${esc(me?.bio)}</textarea></label>
       ${submit('Save profile')}</form>
@@ -83,6 +89,10 @@ function profilePage() {
   });
 }
 async function createPage(event) {
+  if(!(event?township.eventsEnabled:township.groupsEnabled)){
+    main.innerHTML=empty('Creation paused','Your township has temporarily paused new '+(event?'events.':'communities.'),link(event?'events':'communities','Back to list'));
+    return;
+  }
   const groups=event?(await db.list('communities')).filter(joined):[];
   const today=new Date();
   const minDate=new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
@@ -192,7 +202,7 @@ function intro(section) {
   const [title,subtitle,button,art]=sectionInfo[section];
   return `<div class="section-head"><div><h1>${title}</h1><p>${subtitle}</p></div>
   <img src="${base}assets/${art}.svg" alt="">
-  ${button?`<a class="btn" href="${route(section==='events'?'create-event':'create-community')}">${icon('plus')} ${button}</a>`:''}</div>`;
+  ${button?(section==='events'?township.eventsEnabled:township.groupsEnabled)?`<a class="btn" href="${route(section==='events'?'create-event':'create-community')}">${icon('plus')} ${button}</a>`:'<span class="tag">Creation paused</span>':''}</div>`;
 }
 async function directory(){
   const people=page==='people', events=page==='events', type=people?'users':page;
@@ -292,7 +302,7 @@ async function detail(){
     if(!event){
       const groups=person?related.filter(x=>x.members.includes(row.id)):upcoming(related.filter(x=>x.community===row.id));
       below=`<div class="bar"><h2>${person?'Communities':'Upcoming events'}</h2>
-        ${!person&&joined(row)?`<a class="text-link" href="${route('create-event')}?group=${encodeURIComponent(row.id)}">Create event</a>`:''}</div>
+        ${!person&&joined(row)&&township.eventsEnabled?`<a class="text-link" href="${route('create-event')}?group=${encodeURIComponent(row.id)}">Create event</a>`:''}</div>
         ${grid(groups,person?groupCard:eventCard,empty(person?'No groups yet':'No upcoming meetups',person?'Joined groups will appear here.':'New events for this group will appear here.'))}`;
     }
     main.innerHTML=`<div class="wrap content">${link(back,'All '+back)}<div class="detail ${person?'solo':''}"><article class="panel info">${specific}
@@ -334,6 +344,13 @@ async function start(){
   if(!me&&page!=='profile')return replace('profile');
   if(['signup','login','approval'].includes(page))return replace('home');
   navigation(me,guest);
+  if(!previewMode && page!=='index'){
+    const [settings,buildings]=await Promise.all([db.read('settings','township'),page==='profile'?db.read('settings','towers'):null]);
+    if(settings)township=settings;
+    if(buildings)towerChoices=buildings.names;
+    if(township.name!=='Circlo'||township.announcement)$('#header').insertAdjacentHTML('afterend',`<aside class="preview" style="overflow-wrap:anywhere"><strong>${esc(township.name)}</strong> ${esc(township.announcement)}</aside>`);
+    listen('applications',db.uid(),record=>{if(!record?.approved)replace('approval');});
+  }
   if(page==='index'){
     $('#hero-actions').innerHTML=`<a class="btn orange" href="${route('home')}">My plans</a><a class="btn outline" href="${route('communities')}">Explore groups</a>`;
     return;

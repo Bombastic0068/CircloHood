@@ -32,31 +32,38 @@ curl -X PATCH -H 'Authorization: Bearer owner' -H 'Content-Type: application/jso
   'http://127.0.0.1:8080/v1/projects/demo-circlo/databases/(default)/documents/applications/USER_UID?updateMask.fieldPaths=approved'
 ```
 
-The tests clear **only the local demo database**. They cover registration, denied reads, profile ownership, group membership, concurrent reservations, overbooking, cancelled reservations and report privacy.
+The tests clear **only the local demo database**. They cover registration, denied reads, profile ownership, group membership, concurrent reservations, overbooking, cancelled reservations, owner-only moderation, suspensions, report privacy and township settings.
 
 ## Deploy to your own Firebase project
 
-Use a dedicated Firebase project with a registered web app and the default Firestore database in Native mode. Circlo uses the Standard edition in Mumbai (`asia-south1`). Check the location in `firebase.json` and confirm the project ID before deploying. The deployment publishes the website, email/password sign-in settings and Firestore rules.
+Use a dedicated Firebase project with a registered web app and the default Firestore database in Native mode. Circlo uses the Standard edition in Mumbai (`asia-south1`). Check the location in `firebase.json` and confirm the project ID before deploying. Deployment updates Hosting, email/password sign-in, Firestore rules and indexes.
 
 ```sh
 npx firebase-tools login
-npx firebase-tools deploy --only auth,firestore:rules,hosting --project YOUR_PROJECT_ID
+npx firebase-tools deploy --only auth,firestore:rules,firestore:indexes,hosting --project YOUR_PROJECT_ID
 ```
 
 The hosted app retrieves its public web configuration from `/__/firebase/init.json`. If this is unavailable, resident access fails closed. **Explore as guest** uses a separate set of fictional browser records. It cannot read or write resident data. Selecting **Join Circlo** on Firebase Hosting exits guest mode. The local demo also offers a separate browser-only signup for walkthroughs.
 
-## Approve residents and handle reports
+## Manage Circlo
 
-1. A resident signs up, verifies the email link, then selects **Check status**. Circlo creates `applications/{uid}` with the verified email and `approved` set to false.
-2. A trusted administrator checks that address against the township’s own resident records. If confirmed, edit that application in the Firestore console. Change the Boolean field `approved` to true. Only grant Firebase console access to trusted administrators.
-3. The resident selects **Check status** again and completes their profile. Set approval back to false to revoke access. Remove obsolete public profiles separately when a resident leaves.
-4. Review the `reports` collection in the console. Use the type and target ID to locate the reported record. Residents cannot list or read reports. Monitor this collection manually.
+Open [Circlo Admin](https://circlo-neighbours.web.app/admin/) or choose **Administrator sign-in** on the resident sign-in page. The public sign-in screen works on Firebase Hosting. The guest demo has no administrator access.
+
+For your own deployment, create the document `adminAccess/primary` in the Firebase console. Set its `email` string to the designated owner's lowercase address. Keep that address out of public source files. Only a trusted project operator can change the document in the console. Review the address if the project changes hands. Changing project ownership does not update this document automatically.
+
+1. Select **First time? Set up your login**. Enter the designated address, choose a unique Circlo password of at least 12 characters and select **Create login**. If you already have a Circlo account at that address, sign in with its password instead.
+2. Open the verification link in your email, return to the dashboard tab and select **Check access**. Only the verified designated email can manage the township. The admin tab signs out on refresh or after 20 minutes of inactivity.
+3. In **Residents**, check new applications against township records before approving them. Residents verify their email and select **Check status** to apply. After approval they select **Check status** again to create a profile. Suspending access hides a profile and blocks resident data access. Restoring access reverses this. The Firebase Authentication account remains intact.
+4. Use **Communities** and **Events** to edit listings, inspect members, archive communities and cancel events. You can restore archived communities and cancelled events. **Reports** lets you review complaints, record a private note, resolve or dismiss a report and reopen it later.
+5. Choose **Towers** to manage profile choices. Use **Settings** to update the township name, publish an announcement or pause new groups or events.
+
+Before upgrading an older deployment with existing profiles or listings, review the `visible` field on documents in `users`, `communities` and `events`. Resident lists show only records with `visible` set to true. Keep suspended profiles and archived listings hidden.
 
 ## How the app fits together
 
 - [Screen sketches](docs/screens.svg) cover the mobile flow. [Landing page](dist/index.html) and [pages](dist/pages) share [styles](dist/css/style.css) and [navigation](dist/js/ui.js).
 - [Screen logic](dist/js/app.js) handles filters, forms, guest access and live updates. [Data adapters](dist/js/data.js) keep sample data separate from Firebase.
-- [Access rules](firestore.rules) restrict reads to verified, approved accounts and profile writes to the owner. Profile fields exclude email and unit numbers. The sample tower list runs from A to Z. Adapt both the UI and rule validation to the actual township.
+- [Access rules](firestore.rules) restrict reads to verified, approved accounts and profile writes to the owner. Profile fields exclude email and unit numbers. The tower list defaults to A through Z and can be changed in Circlo Admin.
 - Each group or event has one organiser and a `members` array of resident IDs. The host takes the first spot. A transaction and a matching rule enforce event capacity. Only members can host linked events. All approved residents can attend.
 - People search uses an `array-contains` query for a selected interest. This first version loads complete directory lists for small communities. Add pagination and measure read volume before expanding to a large township.
 
