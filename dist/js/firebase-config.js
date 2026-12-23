@@ -11,9 +11,8 @@ const entry = document.body.dataset.page;
 if (['index','signup','login','approval'].includes(entry)) sessionStorage.removeItem('circlo.guest');
 else if (new URLSearchParams(location.search).get('preview') === '1') sessionStorage.setItem('circlo.guest','1');
 const previewMode = localPreview || sessionStorage.getItem('circlo.guest') === '1';
-function emailActionSettings(reset=false) {
-  const path = entry === 'admin' ? '/admin/' : (reset ? '/pages/login.html' : '/pages/approval.html');
-  return {url:location.origin + path, handleCodeInApp:false};
+function resetSettings() {
+  return {url:location.origin + (entry === 'admin' ? '/admin/' : '/pages/login.html'), handleCodeInApp:false};
 }
 async function connectFirebase(isolated=false) {
   const root = 'https://www.gstatic.com/firebasejs/12.19.0/';

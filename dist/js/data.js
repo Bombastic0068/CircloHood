@@ -40,28 +40,46 @@ async function firebaseData() {
     const c=s.query(s.collection(db,type),s.where('visible','==',true));
     return interest ? s.query(c,s.where('interests','array-contains',interest)) : c;
   }
+  const sendVerification=()=>auth.sendEmailVerification(session.currentUser,{
+    url:location.origin+'/pages/approval.html',handleCodeInApp:false
+  });
+  function state(record){
+    const user=session.currentUser;
+    if(!user)return 'login';
+    if(!user.emailVerified)return 'verify';
+    if(!record)return 'pending';
+    if(record.email!==user.email)return 'mismatch';
+    if(record.approved===true)return 'ok';
+    return ['suspended','rejected'].includes(record.status)?record.status:'pending';
+  }
   return {
-    uid, read, email:()=>session.currentUser?.email,
+    uid, read, state, sendVerification, email:()=>session.currentUser.email,
     async signup(email,password){
-      const {user}=await auth.createUserWithEmailAndPassword(session,email,password);
-      await auth.sendEmailVerification(user,emailActionSettings());
+      await auth.createUserWithEmailAndPassword(session,email,password);
+      try {await sendVerification();}
+      catch {sessionStorage.setItem('circlo.delivery','retry');}
     },
     login:(email,password)=>auth.signInWithEmailAndPassword(session,email,password),
     logout:()=>auth.signOut(session),
-    resend:()=>auth.sendEmailVerification(session.currentUser,emailActionSettings()),
-    reset:email=>auth.sendPasswordResetEmail(session,email,emailActionSettings(true)),
+    reset:email=>auth.sendPasswordResetEmail(session,email,resetSettings()),
     async access(refresh=false) {
       const user=session.currentUser;
-      if(!user) return 'login';
-      if(refresh){ await user.reload(); await user.getIdToken(true); }
-      if(!user.emailVerified)return 'verify';
-      const status=await read('applications',uid());
-      if(!status) {
-        await s.setDoc(ref('applications',uid()),{approved:false,email:user.email,requestedAt:s.serverTimestamp()});
-        return 'pending';
+      if(!user)return 'login';
+      if(refresh&&!user.emailVerified){
+        await user.reload();
+        if(user.emailVerified)await user.getIdToken(true);
       }
-      if(status.approved===true && status.email===user.email)return 'ok';
-      return ['suspended','rejected'].includes(status.status)?status.status:'pending';
+      if(!user.emailVerified)return 'verify';
+      const app=ref('applications',uid());
+      const record=await read('applications',uid());
+      if(record)return state(record);
+      // Two tabs can return from verification at the same time.
+      return s.runTransaction(db,async tx=>{
+        const latest=await tx.get(app);
+        if(latest.exists())return state(latest.data());
+        tx.set(app,{email:user.email,approved:false,requestedAt:s.serverTimestamp()});
+        return 'pending';
+      });
     },
     saveProfile:data=>s.setDoc(ref('users',uid()),{...data,visible:true}),
     async list(type,interest) {return (await s.getDocs(listing(type,interest))).docs.map(unpack);},

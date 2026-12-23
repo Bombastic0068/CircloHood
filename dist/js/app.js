@@ -27,7 +27,7 @@ function signOutHandler(){
 }
 function authPage() {
   const signup=page==='signup';
-  layout(signup?'Join Circlo':'Welcome back',signup?'Get to know the people in your township.':'Log in to see your communities and plans.',`
+  layout(signup?'Join Circlo':'Welcome back',signup?(previewMode?'Get to know the people in your township.':'Your township administrator will review your request to join.'):'Log in to see your communities and plans.',`
   ${previewMode?'<p class="demo-note">Local preview · Use a made-up email and a unique test password. This account stays in this browser.</p>':''}
   <form><label>Email address<input name="email" placeholder="you@example.com" type="email" autocomplete="email" required maxlength="254"></label>
   <label for="password">Password</label><div class="password"><input id="password" name="password" type="password" minlength="8" required maxlength="128" autocomplete="${signup?'new-password':'current-password'}" placeholder="${signup?'At least 8 characters':'Your password'}"><button id="reveal" aria-label="Show password" type="button">${icon('eye')}</button></div>
@@ -52,25 +52,73 @@ function authPage() {
     replace(signup&&!previewMode?'approval':'home');
   });
 }
-function approval(status) {
-  const verify=status==='verify';
-  const messages={
-    verify:['Verify your email','Open the newest email sent to '+db.email()+'. Once verified, return here to check your status.'],
-    pending:['Approval pending','Your township administrator needs to confirm your residency before you can see profiles, groups and events.'],
-    rejected:['Application declined','Contact your township administrator if you think this was a mistake.'],
-    suspended:['Access suspended','Your access to resident data is paused. Contact your township administrator for help.']
-  };
-  layout(...messages[status],
-    `${verify?'<div class="switch"><a class="text-link" href="/account/" target="_blank" rel="noopener noreferrer">Link not working? Verify here</a></div>':''}
-    <form>${submit('Check status')}</form><div class="switch">${verify?'<button class="text-link" id="resend">Resend email</button>':''}${logOut}</div>`);
-  submitForm($('form'),async()=>{
-    const state=await db.access(true);
-    if(state==='ok')return replace('home');
-    if(state===status) throw new UserError(verify?'Your email still needs verification.':'Your access status has not changed.');
-    approval(state);
-  });
-  if(verify)$('#resend').onclick=async()=>{try{await db.resend();toast('Verification email sent.');}catch(e){errorText($('form'),niceError(e));}};
+function waitForVerifiedEmail() {
+  const retry=sessionStorage.getItem('circlo.delivery');
+  sessionStorage.removeItem('circlo.delivery');
+  layout('Check your inbox','Open the latest Circlo email for '+db.email()+' and confirm your address. We’ll send your request to the administrator automatically.',
+    `<p class="error" role="alert">${retry?'The email could not be sent. Please try again.':''}</p>
+    <div class="switch"><button type="button" class="text-link" id="resend">Resend email</button>${logOut}</div>`, 'plans');
   signOutHandler();
+  const resend=$('#resend'), error=$('.error');
+  resend.onclick=async()=>{
+    resend.disabled=true;
+    try {await db.sendVerification();error.textContent='';toast('A new email is on its way.');}
+    catch(e){error.textContent=niceError(e);}
+    finally{resend.disabled=false;}
+  };
+  let busy=false, stopped=false, timer, delay=3500;
+  const stop=()=>{
+    stopped=true;
+    clearTimeout(timer);
+    window.removeEventListener('focus',refresh);
+    document.removeEventListener('visibilitychange',refresh);
+  };
+  async function refresh(){
+    if(stopped||busy||document.hidden)return;
+    busy=true;
+    clearTimeout(timer);
+    try {
+      const next=await db.access(true);
+      if(next!=='verify'){
+        stop();
+        if(next==='login'||next==='ok')return replace(next==='login'?'login':'home');
+        return approval(next);
+      }
+    } catch(e){error.textContent=niceError(e);}
+    finally {
+      busy=false;
+      if(!stopped)timer=setTimeout(refresh,delay=Math.min(delay*1.5,60000));
+    }
+  }
+  timer=setTimeout(refresh,delay);
+  window.addEventListener('focus',refresh);
+  document.addEventListener('visibilitychange',refresh);
+  window.addEventListener('pagehide',stop,{once:true});
+}
+function approval(initial) {
+  $('#header').innerHTML=`<div class="top wrap"><a class="brand" href="${route('index')}"><img src="${base}assets/mark.svg" alt="">Circlo</a></div>`;
+  if(initial==='verify')return waitForVerifiedEmail();
+  const messages={
+    pending:['Request sent','Your township administrator will confirm your residency. This page updates automatically, or you can come back and log in later.'],
+    rejected:['Application declined','Contact your township administrator if you think this was a mistake.'],
+    suspended:['Access suspended','Your access to resident data is paused. Contact your township administrator for help.'],
+    mismatch:['Account details changed','Contact your township administrator to review your sign-in address.']
+  };
+  let shown;
+  function display(status) {
+    if(status===shown)return;
+    shown=status;
+    if(status==='ok')return replace('home');
+    if(status==='login')return replace('login');
+    const content=status==='pending'?`<div class="request-progress" role="status">
+        <span>${icon('check')}Request received</span>
+        <span>${icon('clock')}Waiting for approval</span>
+      </div>`:'';
+    layout(...messages[status],content+`<div class="switch">${logOut}</div>`, 'plans');
+    signOutHandler();
+  }
+  display(initial);
+  listen('applications',db.uid(),record=>display(db.state(record)));
 }
 function profilePage() {
   layout(me?'My profile':'Introduce yourself','Approved neighbours can see your profile. Leave out your flat number and contact details.',`

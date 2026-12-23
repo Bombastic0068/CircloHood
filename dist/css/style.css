@@ -107,6 +107,11 @@ nav [aria-current]{color:#c94518}
 .form-box h1{font-size:clamp(1.65rem,4vw,2.15rem);width:79%;padding:4px 0 6px;line-height:1.27}
 .form-art{position:absolute;right:4%;top:13px;width:16%;max-width:79px}
 .form-box .sub{padding-right:12%}
+.request-progress{display:grid;gap:14px;background:var(--milk);border:1px solid var(--line);border-radius:16px;margin-top:24px;padding:18px}
+.request-progress span{display:flex;align-items:center;gap:11px;font-size:.94rem;font-weight:700}
+.request-progress .ic{border-radius:50%;padding:5px;width:28px;height:28px;background:#d9efcd;color:#145036}
+.request-progress span+span .ic{background:#ffe8b0;color:#764211}
+body[data-page=approval]{padding-bottom:0}
 .sub,.section-head p,.copy,.empty p,.tile p{color:var(--muted);margin-top:.45rem}
 form{display:grid;gap:1.1rem;margin-top:1.4rem}
 form label,legend{display:block;font-size:.94rem;font-weight:700;min-width:0}

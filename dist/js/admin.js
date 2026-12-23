@@ -31,66 +31,36 @@ const ref=(c,id)=>api.store.doc(api.db,c,id);
 function authPanel(body){
   main.innerHTML=`<section class="welcome wrap"><div class="park"><div><img src="/assets/mark.svg" alt=""><h2>Behind every<br>good neighbourhood.</h2></div></div><article class="access">${body}</article></section>`;
 }
-function signIn(setup=false,note=''){
+function signIn(note=''){
   $('#exit').hidden=true;
   authPanel(`<div class="eyeline">${icon('shield')} Administrator access</div>
-    <h1>${setup?'Set up your login':'Welcome back'}</h1>
-    <p class="sub">${setup?'Use the email registered for your township administrator. Choose a new Circlo password.':'Sign in with your verified administrator email and Circlo password.'}</p>
+    <h1>Welcome back</h1>
+    <p class="sub">Sign in with your administrator email and Circlo password.</p>
     <form>
     <label>Email address<input required type="email" name="email" placeholder="you@example.com" autocomplete="email" maxlength="254"></label>
-    <div><label for="password">Circlo password</label><div class="password"><input required id="password" name="password" type="password" placeholder="${setup?'At least 12 characters':'Your Circlo password'}" minlength="${setup?12:8}" maxlength="128" autocomplete="${setup?'new-password':'current-password'}"><button type="button" id="reveal" aria-label="Show password">${icon('eye')}</button></div></div>
-    ${!setup?'<button type="button" class="text-link" id="reset">Forgot password?</button>':''}
-    ${save(setup?'Create login':'Sign in')}</form>
-    <div class="switch"><button class="text-link" id="switch">${setup?'Already have a Circlo account? Sign in':'First time? Set up your login'}</button></div>`);
+    <div><label for="password">Circlo password</label><div class="password"><input required id="password" name="password" type="password" placeholder="Your Circlo password" minlength="8" maxlength="128" autocomplete="current-password"><button type="button" id="reveal" aria-label="Show password">${icon('eye')}</button></div></div>
+    <button type="button" class="text-link" id="reset">Forgot password?</button>
+    ${save('Sign in')}</form>
+    <div class="switch"><a class="text-link" href="/pages/login.html">Resident login</a></div>`);
   const form=$('form'), {session,auth}=api;
   if(note)errorText(form,note);
-  $('#switch').onclick=()=>signIn(!setup);
   $('#reveal').onclick=()=>{
     const hidden=$('#password').type==='password';
     $('#password').type=hidden?'text':'password';
     $('#reveal').setAttribute('aria-label',hidden?'Hide password':'Show password');
     $('#reveal').innerHTML=icon(hidden?'eyeOff':'eye');
   };
-  if($('#reset'))$('#reset').onclick=async()=>{
+  $('#reset').onclick=async()=>{
     if(!form.email.reportValidity())return;
-    try{await auth.sendPasswordResetEmail(session,form.email.value.trim(),emailActionSettings(true));toast('If registered, check your inbox for a reset link.');}
+    try{await auth.sendPasswordResetEmail(session,form.email.value.trim(),resetSettings());toast('If registered, check your inbox for a reset link.');}
     catch(e){errorText(form,niceError(e));}
   };
   submitForm(form,async v=>{
     const email=v.get('email').trim().toLowerCase(), password=v.get('password');
-    const login=setup?auth.createUserWithEmailAndPassword:auth.signInWithEmailAndPassword;
-    const {user}=await login(session,email,password);
-    if(!user.emailVerified){
-      await verification(user,setup);
-      return;
-    }
+    const {user}=await auth.signInWithEmailAndPassword(session,email,password);
+    if(!user.emailVerified)return logout('Administrator access is restricted to the verified owner account.');
     await authorize();
   });
-}
-async function verification(user,sendNow){
-  authPanel(`<div class="eyeline">${icon('shield')} One more step</div><h1>Verify your email</h1>
-    <p class="sub">Use the newest email sent to ${esc(user.email)}. Once verified, return here and select Check access.</p>
-    <div class="switch"><a class="text-link" href="/account/?from=admin" target="_blank" rel="noopener noreferrer">Link not working? Verify here</a></div>
-    <form>${save('Check access')}</form><div class="switch"><button class="text-link" id="resend">Resend link</button><button class="text-link" id="back">Back to sign in</button></div>`);
-  const resend=$('#resend'), form=$('form');
-  const sendLink=async()=>{
-    resend.disabled=true;
-    errorText(form);
-    try {
-      await api.auth.sendEmailVerification(user,emailActionSettings());
-      if(form.isConnected)toast('Verification link sent. Open the newest message.');
-    } catch(e){errorText(form,niceError(e));}
-    finally{resend.disabled=false;}
-  };
-  resend.onclick=sendLink;
-  $('#back').onclick=()=>logout();
-  submitForm($('form'),async()=>{
-    await user.reload();
-    if(!user.emailVerified)throw new UserError('Please verify your email first.');
-    await user.getIdToken(true);
-    await authorize();
-  });
-  if(sendNow)await sendLink();
 }
 async function logout(reason=''){
   ++epoch; ready=false;
@@ -102,7 +72,7 @@ async function logout(reason=''){
   $('#notice').textContent='';
   main.replaceChildren();
   $('#exit').hidden=true;
-  try{await api.auth.signOut(api.session);}finally{signIn(false,reason);}
+  try{await api.auth.signOut(api.session);}finally{signIn(reason);}
 }
 function resetTimer(){
   if(!userId)return;

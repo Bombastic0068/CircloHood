@@ -34,7 +34,7 @@ curl -X PATCH -H 'Authorization: Bearer owner' -H 'Content-Type: application/jso
 
 The tests clear **only the local demo database**. They cover registration, denied reads, profile ownership, group membership, concurrent reservations, overbooking, cancelled reservations, owner-only moderation, suspensions, report privacy and township settings.
 
-To test email links in a browser, stop any running emulators, run `npx playwright install chromium` once and then run `npm run test:email`. The test uses fictional accounts with the Auth, Firestore and Hosting emulators. It checks resending, incomplete links, links without a mode or API key, password resets, administrator access and pending resident approval.
+To test email links in a browser, stop any running emulators, run `npx playwright install chromium` once and then run `npm run test:email`. The test uses fictional accounts with the Auth, Firestore and Hosting emulators. It checks sign-in, automatic application after Firebase confirms the email, live approval and suspension, owner restrictions and old account bookmarks.
 
 ## Deploy to your own Firebase project
 
@@ -53,21 +53,17 @@ Open [Circlo Admin](https://circlo-neighbours.web.app/admin/) or choose **Admini
 
 For your own deployment, create the document `adminAccess/primary` in the Firebase console. Set its `email` string to the designated owner's lowercase address. Keep that address out of public source files. Only a trusted project operator can change the document in the console. Review the address if the project changes hands. Changing project ownership does not update this document automatically.
 
-1. Select **First time? Set up your login**. Enter the designated address, choose a unique Circlo password of at least 12 characters and select **Create login**. If you already have a Circlo account at that address, sign in with its password instead.
-2. Open the verification link in your email, return to the dashboard tab and select **Check access**. Only the verified designated email can manage the township. The admin tab signs out on refresh or after 20 minutes of inactivity.
-3. In **Residents**, check new applications against township records before approving them. Residents verify their email and select **Check status** to apply. After approval they select **Check status** again to create a profile. Suspending access hides a profile and blocks resident data access. Restoring access reverses this. The Firebase Authentication account remains intact.
+1. Sign in with the existing verified owner account and its Circlo password. The admin page has no public registration form. For a new deployment, create and verify the designated account using the normal signup page before opening the administrator dashboard.
+2. A first-time resident signs up with email and password. They open the email and complete Firebase’s confirmation. Circlo submits their request automatically when the original tab detects verification, or on their next login. No copied links, codes or manual status checks are needed.
+3. In **Residents**, confirm the request against your township records and approve or reject it. Email confirmation alone does not establish residency. The waiting screen updates automatically and opens profile setup when you approve a new resident. Suspending someone hides their profile and blocks resident data access. Restoring access reverses this. The admin tab signs out on refresh or after 20 minutes of inactivity.
 4. Use **Communities** and **Events** to edit listings, inspect members, archive communities and cancel events. You can restore archived communities and cancelled events. **Reports** lets you review complaints, record a private note, resolve or dismiss a report and reopen it later.
 5. Choose **Towers** to manage profile choices. Use **Settings** to update the township name, publish an announcement or pause new groups or events.
 
 Before upgrading an older deployment with existing profiles or listings, review the `visible` field on documents in `users`, `communities` and `events`. Resident lists show only records with `visible` set to true. Keep suspended profiles and archived listings hidden.
 
-## If an email link fails
+## Account help
 
-If Firebase shows “The selected page mode is invalid”, go back to the original email. Right-click or press and hold the link and select **Copy Link**. Use **Link not working? Verify here** on the verification screen, or open [Circlo email help](https://circlo-neighbours.web.app/account/). Administrators can use [admin email help](https://circlo-neighbours.web.app/account/?from=admin). Paste the full link only into Circlo, choose **Check link**, confirm the displayed address is your own and select **Verify email**. Return to the original tab and select **Check access** for administrators or **Check status** for residents.
-
-If the link expired, sign in to the existing account, choose **Resend link** or **Resend email** and use the newest message. For a password reset, use **Forgot password?** to request a fresh message. Never send an account link to someone else or put it in a support ticket.
-
-Firebase still uses its default email destination. The [account page](dist/js/email-action.js) handles recovery on the Circlo site. It accepts links from this project's Hosting domains, checks the one-time code with Firebase and requires an explicit action. It never follows a pasted destination. For a separate deployment, use the `/account/` page on your own site.
+Use **Resend email** on the inbox screen for an expired or incomplete confirmation link. Use **Forgot password?** on the sign-in page to reset a password. Do not share account links. Old bookmarks to the manual recovery form go to sign-in and discard their query parameters.
 
 ## How the app fits together
 
