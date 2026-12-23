@@ -53,7 +53,7 @@ function signIn(setup=false,note=''){
   };
   if($('#reset'))$('#reset').onclick=async()=>{
     if(!form.email.reportValidity())return;
-    try{await auth.sendPasswordResetEmail(session,form.email.value.trim());toast('If registered, check your inbox for a reset link.');}
+    try{await auth.sendPasswordResetEmail(session,form.email.value.trim(),emailActionSettings(true));toast('If registered, check your inbox for a reset link.');}
     catch(e){errorText(form,niceError(e));}
   };
   submitForm(form,async v=>{
@@ -61,18 +61,28 @@ function signIn(setup=false,note=''){
     const login=setup?auth.createUserWithEmailAndPassword:auth.signInWithEmailAndPassword;
     const {user}=await login(session,email,password);
     if(!user.emailVerified){
-      verification(user);
-      if(setup)try{await auth.sendEmailVerification(user);}catch(e){toast(niceError(e));}
+      await verification(user,setup);
       return;
     }
     await authorize();
   });
 }
-function verification(user){
+async function verification(user,sendNow){
   authPanel(`<div class="eyeline">${icon('shield')} One more step</div><h1>Verify your email</h1>
-    <p class="sub">Open the verification link sent to ${esc(user.email)}, then check your access here. Only the designated owner can enter.</p>
+    <p class="sub">Use the newest email sent to ${esc(user.email)}. Once verified, return here and select Check access.</p>
+    <div class="switch"><a class="text-link" href="/account/?from=admin" target="_blank" rel="noopener noreferrer">Link not working? Verify here</a></div>
     <form>${save('Check access')}</form><div class="switch"><button class="text-link" id="resend">Resend link</button><button class="text-link" id="back">Back to sign in</button></div>`);
-  $('#resend').onclick=async()=>{try{await api.auth.sendEmailVerification(user);toast('Verification link sent.');}catch(e){toast(niceError(e));}};
+  const resend=$('#resend'), form=$('form');
+  const sendLink=async()=>{
+    resend.disabled=true;
+    errorText(form);
+    try {
+      await api.auth.sendEmailVerification(user,emailActionSettings());
+      if(form.isConnected)toast('Verification link sent. Open the newest message.');
+    } catch(e){errorText(form,niceError(e));}
+    finally{resend.disabled=false;}
+  };
+  resend.onclick=sendLink;
   $('#back').onclick=()=>logout();
   submitForm($('form'),async()=>{
     await user.reload();
@@ -80,6 +90,7 @@ function verification(user){
     await user.getIdToken(true);
     await authorize();
   });
+  if(sendNow)await sendLink();
 }
 async function logout(reason=''){
   ++epoch; ready=false;

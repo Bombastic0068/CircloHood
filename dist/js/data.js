@@ -44,12 +44,12 @@ async function firebaseData() {
     uid, read, email:()=>session.currentUser?.email,
     async signup(email,password){
       const {user}=await auth.createUserWithEmailAndPassword(session,email,password);
-      await auth.sendEmailVerification(user);
+      await auth.sendEmailVerification(user,emailActionSettings());
     },
     login:(email,password)=>auth.signInWithEmailAndPassword(session,email,password),
     logout:()=>auth.signOut(session),
-    resend:()=>auth.sendEmailVerification(session.currentUser),
-    reset:email=>auth.sendPasswordResetEmail(session,email),
+    resend:()=>auth.sendEmailVerification(session.currentUser,emailActionSettings()),
+    reset:email=>auth.sendPasswordResetEmail(session,email,emailActionSettings(true)),
     async access(refresh=false) {
       const user=session.currentUser;
       if(!user) return 'login';

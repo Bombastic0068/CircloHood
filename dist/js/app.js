@@ -55,13 +55,14 @@ function authPage() {
 function approval(status) {
   const verify=status==='verify';
   const messages={
-    verify:['Verify your email','Open the link sent to '+db.email()+', then check your status here.'],
+    verify:['Verify your email','Open the newest email sent to '+db.email()+'. Once verified, return here to check your status.'],
     pending:['Approval pending','Your township administrator needs to confirm your residency before you can see profiles, groups and events.'],
     rejected:['Application declined','Contact your township administrator if you think this was a mistake.'],
     suspended:['Access suspended','Your access to resident data is paused. Contact your township administrator for help.']
   };
   layout(...messages[status],
-    `<form>${submit('Check status')}</form><div class="switch">${verify?'<button class="text-link" id="resend">Resend email</button>':''}${logOut}</div>`);
+    `${verify?'<div class="switch"><a class="text-link" href="/account/" target="_blank" rel="noopener noreferrer">Link not working? Verify here</a></div>':''}
+    <form>${submit('Check status')}</form><div class="switch">${verify?'<button class="text-link" id="resend">Resend email</button>':''}${logOut}</div>`);
   submitForm($('form'),async()=>{
     const state=await db.access(true);
     if(state==='ok')return replace('home');

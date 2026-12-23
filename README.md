@@ -34,6 +34,8 @@ curl -X PATCH -H 'Authorization: Bearer owner' -H 'Content-Type: application/jso
 
 The tests clear **only the local demo database**. They cover registration, denied reads, profile ownership, group membership, concurrent reservations, overbooking, cancelled reservations, owner-only moderation, suspensions, report privacy and township settings.
 
+To test email links in a browser, stop any running emulators, run `npx playwright install chromium` once and then run `npm run test:email`. The test uses fictional accounts with the Auth, Firestore and Hosting emulators. It checks resending, incomplete links, links without a mode or API key, password resets, administrator access and pending resident approval.
+
 ## Deploy to your own Firebase project
 
 Use a dedicated Firebase project with a registered web app and the default Firestore database in Native mode. Circlo uses the Standard edition in Mumbai (`asia-south1`). Check the location in `firebase.json` and confirm the project ID before deploying. Deployment updates Hosting, email/password sign-in, Firestore rules and indexes.
@@ -58,6 +60,14 @@ For your own deployment, create the document `adminAccess/primary` in the Fireba
 5. Choose **Towers** to manage profile choices. Use **Settings** to update the township name, publish an announcement or pause new groups or events.
 
 Before upgrading an older deployment with existing profiles or listings, review the `visible` field on documents in `users`, `communities` and `events`. Resident lists show only records with `visible` set to true. Keep suspended profiles and archived listings hidden.
+
+## If an email link fails
+
+If Firebase shows “The selected page mode is invalid”, go back to the original email. Right-click or press and hold the link and select **Copy Link**. Use **Link not working? Verify here** on the verification screen, or open [Circlo email help](https://circlo-neighbours.web.app/account/). Administrators can use [admin email help](https://circlo-neighbours.web.app/account/?from=admin). Paste the full link only into Circlo, choose **Check link**, confirm the displayed address is your own and select **Verify email**. Return to the original tab and select **Check access** for administrators or **Check status** for residents.
+
+If the link expired, sign in to the existing account, choose **Resend link** or **Resend email** and use the newest message. For a password reset, use **Forgot password?** to request a fresh message. Never send an account link to someone else or put it in a support ticket.
+
+Firebase still uses its default email destination. The [account page](dist/js/email-action.js) handles recovery on the Circlo site. It accepts links from this project's Hosting domains, checks the one-time code with Firebase and requires an explicit action. It never follows a pasted destination. For a separate deployment, use the `/account/` page on your own site.
 
 ## How the app fits together
 
